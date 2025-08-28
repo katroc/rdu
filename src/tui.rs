@@ -11,7 +11,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Style, Modifier, Color};
 use ratatui::text::{Span, Line};
-use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Clear};
 use ratatui::Terminal;
 use std::io::{stdout, Stdout};
 use std::path::PathBuf;
@@ -189,6 +189,8 @@ fn do_app(
                     width: chunks[1].width.saturating_sub(8), 
                     height: 7 
                 };
+                // Clear background so text doesn't mix with underlying list
+                f.render_widget(Clear, area);
                 render_confirm_delete(f, area, &state);
             }
         })?;
@@ -376,7 +378,17 @@ fn enter(state: &mut AppState) {
 }
 
 fn up(state: &mut AppState) {
-    if state.stack.len() > 1 { state.stack.pop(); state.selected = 0; }
+    if state.stack.len() > 1 {
+        // Remember the child we are leaving to reselect it in the parent
+        let child = state.stack.pop().unwrap();
+        // Default selection
+        state.selected = 0;
+        // Find child's index in parent's current visible list and select it
+        let kids = visible_nodes(state);
+        if let Some(idx) = kids.iter().position(|n| n.path == child.path) {
+            state.selected = idx;
+        }
+    }
 }
 
 fn toggle_sort(state: &mut AppState) {

@@ -1,0 +1,27 @@
+# Rust build artifacts
+target/
+**/target/
+debug/
+release/
+Cargo.lock
+
+# IDE/editor
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Local databases and state
+bugger.db
+bugger.db-shm
+bugger.db-wal
+
+# Logs & temp
+*.log
+tmp/
+tmp_verify/
+
+# OS junk
+Thumbs.db
+

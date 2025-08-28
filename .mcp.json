@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "bugger": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "bugger-mcp@latest"
+      ]
+    }
+  }
+}

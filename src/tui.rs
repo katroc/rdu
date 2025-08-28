@@ -160,9 +160,12 @@ fn do_app(
         
         term.draw(|f| {
             let size = f.size();
+            // Fill background according to theme
+            let bg = Block::default().style(Style::default().bg(state.theme.bg));
+            f.render_widget(bg, size);
             
             if state.show_help {
-                render_help(f, size);
+                render_help(f, size, &state);
                 return;
             }
             
@@ -192,7 +195,8 @@ fn do_app(
                 format!("rdu — j/k/↕ move | Enter/→ open | ←/Backspace up | s sort | f filter | t toggle files | x/Del delete | h help | q quit")
             };
             let list = List::new(items)
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(Block::default().title(title).borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+                .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
                 .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
             let mut list_state = ratatui::widgets::ListState::default();
             list_state.select(Some(state.selected.min(list_len(&state).saturating_sub(1))));
@@ -214,12 +218,14 @@ fn do_app(
                 f.render_widget(Clear, area);
                 render_confirm_delete(f, area, &state);
             } else if state.modal == Modal::ThemePicker {
-                let area = ratatui::layout::Rect { 
-                    x: chunks[1].x + 6, 
-                    y: chunks[1].y + 2, 
-                    width: chunks[1].width.saturating_sub(12), 
-                    height: chunks[1].height.min(22) 
-                };
+                // Center the theme picker within the full frame
+                let desired_w: u16 = 50;
+                let desired_h: u16 = (registry().len() as u16 + 4).min(size.height.saturating_sub(4)).max(7);
+                let w = desired_w.min(size.width.saturating_sub(4));
+                let h = desired_h;
+                let x = size.x + (size.width.saturating_sub(w)) / 2;
+                let y = size.y + (size.height.saturating_sub(h)) / 2;
+                let area = ratatui::layout::Rect { x, y, width: w, height: h };
                 f.render_widget(Clear, area);
                 render_theme_picker(f, area, &state);
             }
@@ -541,8 +547,8 @@ fn header_with_breadcrumbs(state: &AppState) -> Paragraph<'static> {
     );
     
     Paragraph::new(title)
-        .block(Block::default().borders(Borders::ALL).title("Directory Navigation"))
-        .style(Style::default().add_modifier(Modifier::BOLD))
+        .block(Block::default().borders(Borders::ALL).title("Directory Navigation").style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().add_modifier(Modifier::BOLD).fg(state.theme.fg).bg(state.theme.bg))
 }
 
 fn enhanced_footer(state: &AppState) -> Paragraph<'static> {
@@ -571,10 +577,11 @@ fn enhanced_footer(state: &AppState) -> Paragraph<'static> {
     Paragraph::new(Line::from(vec![
         Span::styled(footer_text, Style::default().fg(state.theme.footer_fg))
     ]))
-    .block(Block::default().borders(Borders::ALL))
+    .block(Block::default().borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+    .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
 }
 
-fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
+fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
     let help_text = vec![
         "rdu - Rust Disk Usage Analyzer",
         "",
@@ -625,7 +632,8 @@ fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         .collect();
     
     let help_list = List::new(help_items)
-        .block(Block::default().title("Help - rdu Disk Usage Analyzer").borders(Borders::ALL));
+        .block(Block::default().title("Help - rdu Disk Usage Analyzer").borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(help_list, area);
 }
@@ -658,8 +666,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
     ];
     
     let loading_widget = Paragraph::new(loading_text)
-        .block(Block::default().borders(Borders::ALL).title("rdu - Rust Disk Usage Analyzer"))
-        .style(Style::default());
+        .block(Block::default().borders(Borders::ALL).title("rdu - Rust Disk Usage Analyzer").style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(loading_widget, chunks[0]);
     
@@ -690,8 +698,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         ];
         
         let progress_widget = Paragraph::new(progress_lines)
-            .block(Block::default().borders(Borders::ALL).title("Scan Progress"))
-            .style(Style::default());
+            .block(Block::default().borders(Borders::ALL).title("Scan Progress").style(Style::default().bg(state.theme.bg)))
+            .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
         
         f.render_widget(progress_widget, chunks[1]);
     } else {
@@ -702,8 +710,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         ];
         
         let waiting_widget = Paragraph::new(waiting_text)
-            .block(Block::default().borders(Borders::ALL).title("Scan Progress"))
-            .style(Style::default());
+            .block(Block::default().borders(Borders::ALL).title("Scan Progress").style(Style::default().bg(state.theme.bg)))
+            .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
         
         f.render_widget(waiting_widget, chunks[1]);
     }
@@ -714,7 +722,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         Span::styled("q", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
         Span::styled(" to quit | Scanning will continue in the background", Style::default().fg(Color::DarkGray))
     ]))
-    .block(Block::default().borders(Borders::ALL));
+    .block(Block::default().borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+    .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(instructions, chunks[2]);
 }
@@ -737,8 +746,8 @@ fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, st
         Line::from("Press y to confirm, n or ESC to cancel"),
     ];
     let widget = Paragraph::new(lines)
-        .block(Block::default().title("Confirm Delete").borders(Borders::ALL))
-        .style(Style::default());
+        .block(Block::default().title("Confirm Delete").borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     f.render_widget(widget, area);
 }
 
@@ -773,7 +782,8 @@ fn render_theme_picker(f: &mut ratatui::Frame, area: ratatui::layout::Rect, stat
     list_state.select(Some(state.picker_index));
     let title = format!("Select Theme — {} (Enter to apply, Esc to cancel)", themes[state.picker_index].name);
     let list = List::new(items)
-        .block(Block::default().title(title).borders(Borders::ALL))
+        .block(Block::default().title(title).borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
     f.render_stateful_widget(list, area, &mut list_state);
 }

@@ -4,6 +4,7 @@ mod model;
 mod tui;
 mod fsutil;
 mod delete;
+mod theme;
 
 use anyhow::Result;
 use clap::Parser;

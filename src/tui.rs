@@ -1,6 +1,7 @@
 use crate::model::{Node, Kind};
 use crate::async_scan::{ScanUpdate, ScanProgress};
 use crate::delete::{DeleteMode, DeleteGuard, delete_path, log_action};
+use crate::theme::{Theme, default_theme, registry, get_theme_by_name};
 use anyhow::Result;
 use std::sync::mpsc;
 use bytesize::ByteSize;
@@ -67,6 +68,8 @@ struct AppState {
     scan_progress: Option<ScanProgress>,
     modal: Modal,
     last_error: Option<String>,
+    theme: Theme,
+    theme_index: usize,
 }
 
 fn do_app(
@@ -75,6 +78,14 @@ fn do_app(
     show_hidden: bool,
     scan_rx: Option<mpsc::Receiver<ScanUpdate>>
 ) -> Result<()> {
+    let theme_from_env = std::env::var("RDU_THEME").ok();
+    let themes = registry();
+    let initial_theme = theme_from_env
+        .as_deref()
+        .map(get_theme_by_name)
+        .unwrap_or_else(default_theme);
+    let initial_index = themes.iter().position(|t| t.name == initial_theme.name).unwrap_or(0);
+
     let mut state = if let Some(root_node) = root {
         AppState { 
             stack: vec![root_node], 
@@ -89,6 +100,8 @@ fn do_app(
             scan_progress: None,
             modal: Modal::None,
             last_error: None,
+            theme: initial_theme.clone(),
+            theme_index: initial_index,
         }
     } else {
         // Create minimal root node for loading state
@@ -113,6 +126,8 @@ fn do_app(
             scan_progress: None,
             modal: Modal::None,
             last_error: None,
+            theme: initial_theme.clone(),
+            theme_index: initial_index,
         }
     };
 
@@ -172,7 +187,7 @@ fn do_app(
             };
             let list = List::new(items)
                 .block(Block::default().title(title).borders(Borders::ALL))
-                .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(Color::DarkGray));
+                .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
             let mut list_state = ratatui::widgets::ListState::default();
             list_state.select(Some(state.selected.min(list_len(&state).saturating_sub(1))));
             f.render_stateful_widget(list, chunks[1], &mut list_state);
@@ -251,6 +266,7 @@ fn do_app(
                         (KeyCode::Char('s'), _) => toggle_sort(&mut state),
                         (KeyCode::Char('f'), _) => state.in_filter_mode = true,
                         (KeyCode::Char('t'), _) => state.show_files = !state.show_files,
+                        (KeyCode::Char('t'), KeyModifiers::CONTROL) => cycle_theme(&mut state),
                         (KeyCode::Char('.'), _) | (KeyCode::Char('H'), KeyModifiers::SHIFT) => state.show_hidden = !state.show_hidden,
                         (KeyCode::Delete, _) | (KeyCode::Char('x'), _) => { state.modal = Modal::ConfirmDelete; },
                         _ => {}
@@ -321,15 +337,15 @@ fn visible_children(state: &AppState) -> Vec<ListItem<'static>> {
             let size = ByteSize(n.size).to_string_as(true);
             let pct = (n.size as f64 * 100.0 / total as f64).round() as u64;
             let bar = bar_str(pct as u8, 20);
-            let name_color = if n.is_dir() { Color::Cyan } else { Color::White };
+            let name_color = if n.is_dir() { state.theme.dir_name } else { state.theme.file_name };
             
             ListItem::new(Line::from(vec![
                 Span::styled(format!("{} ", icon), Style::default()),
-                Span::styled(format!("{:>10}", size), Style::default().fg(Color::Yellow)),
+                Span::styled(format!("{:>10}", size), Style::default().fg(state.theme.size)),
                 Span::raw("  "),
                 Span::styled(format!("{:>3}%", pct.min(100)), Style::default().fg(Color::DarkGray)),
                 Span::raw("  "),
-                Span::styled(bar, Style::default().fg(if pct > 80 { Color::Red } else if pct > 50 { Color::Yellow } else { Color::Green })),
+                Span::styled(bar, Style::default().fg(if pct > 80 { state.theme.bar_hot } else if pct > 50 { state.theme.bar_warn } else { state.theme.bar_ok })),
                 Span::raw("  "),
                 Span::styled(n.name.clone(), Style::default().fg(name_color).add_modifier(if n.is_dir() { Modifier::BOLD } else { Modifier::empty() })),
             ]))
@@ -508,7 +524,7 @@ fn enhanced_footer(state: &AppState) -> Paragraph<'static> {
     let footer_text = format!("{} | Press 'h' for help", options.join(" | "));
     
     Paragraph::new(Line::from(vec![
-        Span::styled(footer_text, Style::default().fg(Color::DarkGray))
+        Span::styled(footer_text, Style::default().fg(state.theme.footer_fg))
     ]))
     .block(Block::default().borders(Borders::ALL))
 }
@@ -663,13 +679,13 @@ fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, st
         .map(|n| (n.name, n.size))
         .unwrap_or_else(|| ("<none>".into(), 0));
     let lines = vec![
-        Line::from(Span::styled("Confirm delete", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled("Confirm delete", Style::default().fg(state.theme.bar_hot).add_modifier(Modifier::BOLD))),
         Line::from(""),
         Line::from(vec![
             Span::raw("Move to Trash: "),
-            Span::styled(name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(name, Style::default().fg(state.theme.file_name).add_modifier(Modifier::BOLD)),
             Span::raw("  ("),
-            Span::styled(ByteSize(size).to_string_as(true), Style::default().fg(Color::Yellow)),
+            Span::styled(ByteSize(size).to_string_as(true), Style::default().fg(state.theme.size)),
             Span::raw(")"),
         ]),
         Line::from("Press y to confirm, n or ESC to cancel"),
@@ -678,6 +694,13 @@ fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, st
         .block(Block::default().title("Confirm Delete").borders(Borders::ALL))
         .style(Style::default());
     f.render_widget(widget, area);
+}
+
+fn cycle_theme(state: &mut AppState) {
+    let themes = registry();
+    if themes.is_empty() { return; }
+    state.theme_index = (state.theme_index + 1) % themes.len();
+    state.theme = themes[state.theme_index].clone();
 }
 
 fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, files: u64) {

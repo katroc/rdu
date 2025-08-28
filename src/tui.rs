@@ -53,7 +53,7 @@ fn restore_terminal() -> Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Modal { None, ConfirmDelete }
+enum Modal { None, ConfirmDelete, ThemePicker }
 
 struct AppState {
     stack: Vec<Node>,       // path stack; last is current dir
@@ -70,6 +70,8 @@ struct AppState {
     last_error: Option<String>,
     theme: Theme,
     theme_index: usize,
+    picker_index: usize,
+    picker_prev_index: Option<usize>,
 }
 
 fn do_app(
@@ -102,6 +104,8 @@ fn do_app(
             last_error: None,
             theme: initial_theme.clone(),
             theme_index: initial_index,
+            picker_index: initial_index,
+            picker_prev_index: None,
         }
     } else {
         // Create minimal root node for loading state
@@ -128,6 +132,8 @@ fn do_app(
             last_error: None,
             theme: initial_theme.clone(),
             theme_index: initial_index,
+            picker_index: initial_index,
+            picker_prev_index: None,
         }
     };
 
@@ -196,7 +202,7 @@ fn do_app(
             let foot = enhanced_footer(&state);
             f.render_widget(foot, chunks[2]);
 
-            // Modal overlay for delete confirmation
+            // Modal overlays
             if state.modal == Modal::ConfirmDelete {
                 let area = ratatui::layout::Rect { 
                     x: chunks[1].x + 4, 
@@ -207,6 +213,15 @@ fn do_app(
                 // Clear background so text doesn't mix with underlying list
                 f.render_widget(Clear, area);
                 render_confirm_delete(f, area, &state);
+            } else if state.modal == Modal::ThemePicker {
+                let area = ratatui::layout::Rect { 
+                    x: chunks[1].x + 6, 
+                    y: chunks[1].y + 2, 
+                    width: chunks[1].width.saturating_sub(12), 
+                    height: chunks[1].height.min(22) 
+                };
+                f.render_widget(Clear, area);
+                render_theme_picker(f, area, &state);
             }
         })?;
 
@@ -237,6 +252,32 @@ fn do_app(
                         KeyCode::Char('n') | KeyCode::Esc => { state.modal = Modal::None; },
                         _ => {}
                     }
+                } else if state.modal == Modal::ThemePicker {
+                    match code {
+                        KeyCode::Esc => {
+                            if let Some(prev) = state.picker_prev_index.take() {
+                                state.theme_index = prev;
+                                state.picker_index = prev;
+                                state.theme = registry()[state.theme_index].clone();
+                            }
+                            state.modal = Modal::None;
+                        }
+                        KeyCode::Enter => {
+                            state.picker_prev_index = None;
+                            state.theme_index = state.picker_index;
+                            state.modal = Modal::None;
+                        }
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            if state.picker_index > 0 { state.picker_index -= 1; }
+                            state.theme = registry()[state.picker_index].clone();
+                        }
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            let max = registry().len().saturating_sub(1);
+                            if state.picker_index < max { state.picker_index += 1; }
+                            state.theme = registry()[state.picker_index].clone();
+                        }
+                        _ => {}
+                    }
                 } else if state.show_help {
                     match code {
                         KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('h') => state.show_help = false,
@@ -255,6 +296,11 @@ fn do_app(
                         (KeyCode::Char('q'), _) => break,
                         (KeyCode::Esc, _) => { state.filter_text.clear(); state.selected = 0; },
                         (KeyCode::Char('h'), _) => state.show_help = true,
+                        (KeyCode::Char('T'), _) | (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
+                            state.modal = Modal::ThemePicker;
+                            state.picker_prev_index = Some(state.theme_index);
+                            state.picker_index = state.theme_index;
+                        },
                         (KeyCode::Char('j'), _) | (KeyCode::Down, _) => move_sel(&mut state, 1),
                         (KeyCode::Char('k'), _) | (KeyCode::Up, _) => move_sel(&mut state, -1),
                         (KeyCode::PageDown, _) => move_sel(&mut state, 10),
@@ -266,7 +312,6 @@ fn do_app(
                         (KeyCode::Char('s'), _) => toggle_sort(&mut state),
                         (KeyCode::Char('f'), _) => state.in_filter_mode = true,
                         (KeyCode::Char('t'), _) => state.show_files = !state.show_files,
-                        (KeyCode::Char('t'), KeyModifiers::CONTROL) => cycle_theme(&mut state),
                         (KeyCode::Char('.'), _) | (KeyCode::Char('H'), KeyModifiers::SHIFT) => state.show_hidden = !state.show_hidden,
                         (KeyCode::Delete, _) | (KeyCode::Char('x'), _) => { state.modal = Modal::ConfirmDelete; },
                         _ => {}
@@ -550,6 +595,7 @@ fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         "FILTERING & VIEW:",
         "  f             Enter filter mode (type to filter)",
         "  t             Toggle file display on/off",
+        "  T or Ctrl+T   Open theme picker",
         "  . or Shift+H  Toggle hidden files",
         "  ESC           Clear filter/cancel actions",
         "",
@@ -713,4 +759,21 @@ fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, f
             if state.selected >= parent.children.len() { state.selected = parent.children.len().saturating_sub(1); }
         }
     }
+}
+
+fn render_theme_picker(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
+    let themes = registry();
+    let items: Vec<ListItem> = themes.iter().enumerate().map(|(i,t)| {
+        let mut style = Style::default().fg(if i == state.picker_index { state.theme.dir_name } else { state.theme.file_name });
+        if i == state.picker_index { style = style.add_modifier(Modifier::BOLD) }
+        ListItem::new(Line::from(Span::styled(t.name, style)))
+    }).collect();
+
+    let mut list_state = ratatui::widgets::ListState::default();
+    list_state.select(Some(state.picker_index));
+    let title = format!("Select Theme — {} (Enter to apply, Esc to cancel)", themes[state.picker_index].name);
+    let list = List::new(items)
+        .block(Block::default().title(title).borders(Borders::ALL))
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
+    f.render_stateful_widget(list, area, &mut list_state);
 }

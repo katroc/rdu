@@ -3,6 +3,7 @@ mod async_scan;
 mod model;
 mod tui;
 mod fsutil;
+mod delete;
 
 use anyhow::Result;
 use clap::Parser;
@@ -45,4 +46,3 @@ fn main() -> Result<()> {
     
     tui_result
 }
-

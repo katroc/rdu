@@ -16,4 +16,5 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 ignore = "0.4"
 rayon = "1.8"
 num_cpus = "1.0"
-
+trash = "3"
+dirs = "5"

@@ -1,5 +1,6 @@
 use crate::model::{Node, Kind};
 use crate::async_scan::{ScanUpdate, ScanProgress};
+use crate::delete::{DeleteMode, DeleteGuard, delete_path, log_action};
 use anyhow::Result;
 use std::sync::mpsc;
 use bytesize::ByteSize;
@@ -50,6 +51,9 @@ fn restore_terminal() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Modal { None, ConfirmDelete }
+
 struct AppState {
     stack: Vec<Node>,       // path stack; last is current dir
     selected: usize,
@@ -61,6 +65,8 @@ struct AppState {
     show_files: bool,
     loading: bool,
     scan_progress: Option<ScanProgress>,
+    modal: Modal,
+    last_error: Option<String>,
 }
 
 fn do_app(
@@ -81,6 +87,8 @@ fn do_app(
             show_files: true,
             loading: false,
             scan_progress: None,
+            modal: Modal::None,
+            last_error: None,
         }
     } else {
         // Create minimal root node for loading state
@@ -103,6 +111,8 @@ fn do_app(
             show_files: true,
             loading: true,
             scan_progress: None,
+            modal: Modal::None,
+            last_error: None,
         }
     };
 
@@ -158,7 +168,7 @@ fn do_app(
             let title = if state.in_filter_mode {
                 format!("Filter: {} | ESC to cancel, Enter to apply", state.filter_text)
             } else {
-                format!("rdu — j/k/↕ move | Enter/→ open | ←/Backspace up | s sort | f filter | t toggle files | h help | q quit")
+                format!("rdu — j/k/↕ move | Enter/→ open | ←/Backspace up | s sort | f filter | t toggle files | x/Del delete | h help | q quit")
             };
             let list = List::new(items)
                 .block(Block::default().title(title).borders(Borders::ALL))
@@ -170,12 +180,47 @@ fn do_app(
             // Enhanced Footer
             let foot = enhanced_footer(&state);
             f.render_widget(foot, chunks[2]);
+
+            // Modal overlay for delete confirmation
+            if state.modal == Modal::ConfirmDelete {
+                let area = ratatui::layout::Rect { 
+                    x: chunks[1].x + 4, 
+                    y: chunks[1].y + 2, 
+                    width: chunks[1].width.saturating_sub(8), 
+                    height: 7 
+                };
+                render_confirm_delete(f, area, &state);
+            }
         })?;
 
         // Input handling
         if event::poll(std::time::Duration::from_millis(200))? {
             if let Event::Key(KeyEvent { code, modifiers, .. }) = event::read()? {
-                if state.show_help {
+                if state.modal == Modal::ConfirmDelete {
+                    match code {
+                        KeyCode::Char('y') => {
+                            if let Some(item) = current_selected(&state) {
+                                let root_path = state.stack.first().map(|n| n.path.clone()).unwrap_or_else(|| PathBuf::from("."));
+                                let guard = DeleteGuard::new(true, &root_path);
+                                match guard.validate(&item.path) {
+                                    Ok(()) => {
+                                        let size = item.size; 
+                                        let files = item.files;
+                                        let ok = delete_path(&item.path, DeleteMode::Soft).is_ok();
+                                        log_action(&item.path, DeleteMode::Soft, size, ok, "soft-delete");
+                                        if ok { apply_local_delete(&mut state, &item.path, size, files); }
+                                        state.modal = Modal::None;
+                                    },
+                                    Err(e) => { state.last_error = Some(e.to_string()); state.modal = Modal::None; }
+                                }
+                            } else {
+                                state.modal = Modal::None;
+                            }
+                        },
+                        KeyCode::Char('n') | KeyCode::Esc => { state.modal = Modal::None; },
+                        _ => {}
+                    }
+                } else if state.show_help {
                     match code {
                         KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('h') => state.show_help = false,
                         _ => {}
@@ -205,6 +250,7 @@ fn do_app(
                         (KeyCode::Char('f'), _) => state.in_filter_mode = true,
                         (KeyCode::Char('t'), _) => state.show_files = !state.show_files,
                         (KeyCode::Char('.'), _) | (KeyCode::Char('H'), KeyModifiers::SHIFT) => state.show_hidden = !state.show_hidden,
+                        (KeyCode::Delete, _) | (KeyCode::Char('x'), _) => { state.modal = Modal::ConfirmDelete; },
                         _ => {}
                     }
                 }
@@ -223,6 +269,10 @@ fn header_line(path: PathBuf, size: u64, files: u64) -> Paragraph<'static> {
 
 fn current_dir(state: &AppState) -> &Node { state.stack.last().unwrap() }
 fn current_path(state: &AppState) -> PathBuf { current_dir(state).path.clone() }
+fn current_selected(state: &AppState) -> Option<Node> {
+    let kids = visible_nodes(state);
+    if kids.is_empty() { None } else { Some(kids[state.selected.min(kids.len()-1)].clone()) }
+}
 
 fn visible_children(state: &AppState) -> Vec<ListItem<'static>> {
     let total = current_dir(state).size.max(1);
@@ -475,6 +525,9 @@ fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         "  . or Shift+H  Toggle hidden files",
         "  ESC           Clear filter/cancel actions",
         "",
+        "ACTIONS:",
+        "  x, Delete     Move selected item to Trash (safe delete)",
+        "",
         "OTHER:",
         "  h             Show/hide this help",
         "  q             Quit application",
@@ -590,4 +643,39 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
     .block(Block::default().borders(Borders::ALL));
     
     f.render_widget(instructions, chunks[2]);
+}
+
+fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
+    let item = current_selected(state);
+    let (name, size) = item
+        .map(|n| (n.name, n.size))
+        .unwrap_or_else(|| ("<none>".into(), 0));
+    let lines = vec![
+        Line::from(Span::styled("Confirm delete", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(vec![
+            Span::raw("Move to Trash: "),
+            Span::styled(name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::raw("  ("),
+            Span::styled(ByteSize(size).to_string_as(true), Style::default().fg(Color::Yellow)),
+            Span::raw(")"),
+        ]),
+        Line::from("Press y to confirm, n or ESC to cancel"),
+    ];
+    let widget = Paragraph::new(lines)
+        .block(Block::default().title("Confirm Delete").borders(Borders::ALL))
+        .style(Style::default());
+    f.render_widget(widget, area);
+}
+
+fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, files: u64) {
+    if let Some(parent) = state.stack.last_mut() {
+        // Remove from current children
+        if let Some(idx) = parent.children.iter().position(|n| n.path == path) {
+            parent.children.remove(idx);
+            parent.size = parent.size.saturating_sub(size);
+            parent.files = parent.files.saturating_sub(files);
+            if state.selected >= parent.children.len() { state.selected = parent.children.len().saturating_sub(1); }
+        }
+    }
 }

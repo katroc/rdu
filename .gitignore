@@ -11,6 +11,10 @@ Cargo.lock
 *.swp
 *.swo
 .DS_Store
+
+# IDE/harness metadata (not for VCS)
+.mcp.json
+APP.md
 .mcp.json
 .claude/
 
@@ -27,4 +31,3 @@ tmp_verify/
 
 # OS junk
 Thumbs.db
-

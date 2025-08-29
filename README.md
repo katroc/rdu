@@ -11,6 +11,18 @@ rdu is a fast, terminal UI disk usage analyzer written in Rust. It scans a direc
 - Async scanning: responsive UI with progress while scanning large trees
 
 ## Install & Run
+Preferred (system‑wide):
+```bash
+cargo build --release
+sudo install -m 0755 target/release/rdu /usr/local/bin/rdu
+```
+
+Then run from anywhere:
+```bash
+rdu /path --one-file-system
+```
+
+Alternative (user‑only):
 ```bash
 # Build
 cargo build --release
@@ -59,4 +71,3 @@ Included themes: System, One Dark Pro, Dracula, Monokai, Tokyo Night, Nord, Nigh
 - Export JSON summaries
 - Additional filters (by type, glob, min size)
 - Optional permanent delete with typed confirmation
-

@@ -20,3 +20,6 @@ rayon = "1.8"
 num_cpus = "1.0"
 trash = "3"
 dirs = "5"
+
+[dev-dependencies]
+tempfile = "3"

@@ -29,3 +29,20 @@ pub fn save_theme_preference(name: &str) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use tempfile::tempdir;
+
+    #[test]
+    fn save_and_load_theme_preference() {
+        let td = tempdir().unwrap();
+        env::set_var("XDG_CONFIG_HOME", td.path());
+        save_theme_preference("Nord");
+        let v = load_theme_preference();
+        assert_eq!(v.as_deref(), Some("Nord"));
+        // cleanup
+        env::remove_var("XDG_CONFIG_HOME");
+    }
+}

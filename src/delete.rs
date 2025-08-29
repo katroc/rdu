@@ -81,3 +81,16 @@ pub fn log_action(path: &Path, mode: DeleteMode, bytes: u64, ok: bool, msg: &str
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_blocks_home_root() {
+        let home = dirs::home_dir().unwrap();
+        let guard = DeleteGuard::new(true, &home);
+        let res = guard.validate(&home);
+        assert!(res.is_err());
+    }
+}

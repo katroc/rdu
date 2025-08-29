@@ -52,6 +52,30 @@ fn system_theme() -> Theme { Theme {
     accent: Color::Blue,
     footer_fg: Color::DarkGray,
 } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_system() {
+        let t = default_theme();
+        assert_eq!(t.name, "System");
+    }
+
+    #[test]
+    fn registry_contains_known_themes() {
+        let r = registry();
+        assert!(r.iter().any(|t| t.name == "Dracula"));
+        assert!(r.len() >= 10);
+    }
+
+    #[test]
+    fn lookup_ignores_case() {
+        let t = get_theme_by_name("nOrD");
+        assert_eq!(t.name, "Nord");
+    }
+}
 fn one_dark_pro() -> Theme { Theme {
     name: "One Dark Pro",
     fg: rgb(171,178,191),

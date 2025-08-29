@@ -2,6 +2,7 @@ use crate::model::{Node, Kind};
 use crate::async_scan::{ScanUpdate, ScanProgress};
 use crate::delete::{DeleteMode, DeleteGuard, delete_path, log_action};
 use crate::theme::{Theme, default_theme, registry, get_theme_by_name};
+use crate::config::{load_theme_preference, save_theme_preference};
 use anyhow::Result;
 use std::sync::mpsc;
 use bytesize::ByteSize;
@@ -82,8 +83,10 @@ fn do_app(
     scan_rx: Option<mpsc::Receiver<ScanUpdate>>
 ) -> Result<()> {
     let theme_from_env = std::env::var("RDU_THEME").ok();
+    let theme_from_cfg = load_theme_preference();
     let themes = registry();
     let initial_theme = theme_from_env
+        .or(theme_from_cfg)
         .as_deref()
         .map(get_theme_by_name)
         .unwrap_or_else(default_theme);
@@ -272,6 +275,9 @@ fn do_app(
                         KeyCode::Enter => {
                             state.picker_prev_index = None;
                             state.theme_index = state.picker_index;
+                            // Persist selection
+                            let name = registry()[state.theme_index].name;
+                            save_theme_preference(name);
                             state.modal = Modal::None;
                         }
                         KeyCode::Up | KeyCode::Char('k') => {

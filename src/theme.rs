@@ -12,6 +12,7 @@ pub struct Theme {
     pub bar_warn: Color,
     pub bar_hot: Color,
     pub select_bg: Color,
+    #[allow(dead_code)]
     pub accent: Color,
     pub footer_fg: Color,
 }

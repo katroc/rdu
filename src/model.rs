@@ -18,6 +18,7 @@ impl Node {
 }
 
 /// Rebuild a tree from flat maps: `sizes` (dir -> recursive size), `file_sizes`, and `children_map`.
+#[allow(dead_code)]
 pub fn build_tree(root: &Path,
                   dir_sizes: &std::collections::HashMap<PathBuf, (u64,u64)>,
                   file_sizes: &std::collections::HashMap<PathBuf, u64>,
@@ -26,6 +27,7 @@ pub fn build_tree(root: &Path,
     build_node(&root_path, dir_sizes, file_sizes, children)
 }
 
+#[allow(dead_code)]
 fn build_node(path: &Path,
               dir_sizes: &std::collections::HashMap<PathBuf, (u64,u64)>,
               file_sizes: &std::collections::HashMap<PathBuf, u64>,
@@ -48,4 +50,3 @@ fn build_node(path: &Path,
 
     Node { name, path: path.to_path_buf(), kind: Kind::Dir, size, files, children: built }
 }
-

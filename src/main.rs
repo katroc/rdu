@@ -1,4 +1,3 @@
-mod scan;
 mod async_scan;
 mod model;
 mod tui;

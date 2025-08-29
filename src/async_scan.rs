@@ -29,7 +29,6 @@ pub struct ScanProgress {
 #[derive(Debug, Clone)]
 pub enum ScanUpdate {
     Progress(ScanProgress),
-    PartialResult(Node),
     Complete(Node),
     Error(String),
 }

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortMode { SizeDesc, SizeAsc, NameAsc, NameDesc, TypeDesc, ModifiedDesc }
 
+#[allow(dead_code)]
 pub fn run_tui(root: Node, show_hidden: bool) -> Result<()> {
     let mut term = init_terminal()?;
     let res = do_app(&mut term, Some(root), show_hidden, None);
@@ -153,7 +154,7 @@ fn do_app(
                     ScanUpdate::Error(err) => {
                         eprintln!("Scan error: {}", err);
                     },
-                    _ => {} // Handle other update types as needed
+                    // No other variants
                 }
             }
         }
@@ -329,6 +330,7 @@ fn do_app(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn header_line(path: PathBuf, size: u64, files: u64) -> Paragraph<'static> {
     let title = format!("{}  |  total: {}  | files: {}",
         path.display(), ByteSize(size).to_string_as(true), files);
@@ -337,6 +339,7 @@ fn header_line(path: PathBuf, size: u64, files: u64) -> Paragraph<'static> {
 }
 
 fn current_dir(state: &AppState) -> &Node { state.stack.last().unwrap() }
+#[allow(dead_code)]
 fn current_path(state: &AppState) -> PathBuf { current_dir(state).path.clone() }
 fn current_selected(state: &AppState) -> Option<Node> {
     let kids = visible_nodes(state);
@@ -751,12 +754,7 @@ fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, st
     f.render_widget(widget, area);
 }
 
-fn cycle_theme(state: &mut AppState) {
-    let themes = registry();
-    if themes.is_empty() { return; }
-    state.theme_index = (state.theme_index + 1) % themes.len();
-    state.theme = themes[state.theme_index].clone();
-}
+// cycle_theme: replaced by Theme Picker; intentionally removed.
 
 fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, files: u64) {
     if let Some(parent) = state.stack.last_mut() {

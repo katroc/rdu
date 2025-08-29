@@ -18,10 +18,11 @@ pub struct Theme {
 
 fn rgb(r: u8, g: u8, b: u8) -> Color { Color::Rgb(r,g,b) }
 
-pub fn default_theme() -> Theme { one_dark_pro() }
+pub fn default_theme() -> Theme { system_theme() }
 
 pub fn registry() -> Vec<Theme> {
     vec![
+        system_theme(),
         one_dark_pro(), dracula(), monokai(), tokyo_night(), nord(), night_owl(),
         solarized_dark(), solarized_light(), github_dark(), github_light(),
         ayu_dark(), ayu_mirage(), ayu_light(), material_theme(), material_palenight(),
@@ -35,6 +36,21 @@ pub fn get_theme_by_name(name: &str) -> Theme {
 }
 
 // Theme definitions (approximate palettes)
+fn system_theme() -> Theme { Theme {
+    name: "System",
+    // Inherit terminal defaults where possible
+    fg: Color::Reset,
+    bg: Color::Reset,
+    dir_name: Color::Cyan,
+    file_name: Color::White,
+    size: Color::Yellow,
+    bar_ok: Color::Green,
+    bar_warn: Color::Yellow,
+    bar_hot: Color::Red,
+    select_bg: Color::DarkGray,
+    accent: Color::Blue,
+    footer_fg: Color::DarkGray,
+} }
 fn one_dark_pro() -> Theme { Theme {
     name: "One Dark Pro",
     fg: rgb(171,178,191),
@@ -161,4 +177,3 @@ fn material_palenight() -> Theme { Theme {
     size: rgb(250,208,0), bar_ok: rgb(195,232,141), bar_warn: rgb(250,208,0), bar_hot: rgb(255,83,112),
     select_bg: rgb(68,71,90), accent: rgb(130,170,255), footer_fg: Color::DarkGray,
 } }
-

@@ -11,11 +11,14 @@ Cargo.lock
 *.swp
 *.swo
 .DS_Store
+.mcp.json
+.claude/
 
 # Local databases and state
 bugger.db
 bugger.db-shm
 bugger.db-wal
+APP.md
 
 # Logs & temp
 *.log

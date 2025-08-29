@@ -2,6 +2,8 @@
 name = "rdu"
 version = "0.1.0"
 edition = "2021"
+description = "Fast ncdu-style Rust disk usage analyzer (TUI)"
+readme = "README.md"
 
 [dependencies]
 anyhow = "1"

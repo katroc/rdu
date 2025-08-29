@@ -1,6 +1,8 @@
 use crate::model::{Node, Kind};
 use crate::async_scan::{ScanUpdate, ScanProgress};
 use crate::delete::{DeleteMode, DeleteGuard, delete_path, log_action};
+use crate::theme::{Theme, default_theme, registry, get_theme_by_name};
+use crate::config::{load_theme_preference, save_theme_preference};
 use anyhow::Result;
 use std::sync::mpsc;
 use bytesize::ByteSize;
@@ -19,6 +21,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortMode { SizeDesc, SizeAsc, NameAsc, NameDesc, TypeDesc, ModifiedDesc }
 
+#[allow(dead_code)]
 pub fn run_tui(root: Node, show_hidden: bool) -> Result<()> {
     let mut term = init_terminal()?;
     let res = do_app(&mut term, Some(root), show_hidden, None);
@@ -52,7 +55,7 @@ fn restore_terminal() -> Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Modal { None, ConfirmDelete }
+enum Modal { None, ConfirmDelete, ThemePicker }
 
 struct AppState {
     stack: Vec<Node>,       // path stack; last is current dir
@@ -67,6 +70,10 @@ struct AppState {
     scan_progress: Option<ScanProgress>,
     modal: Modal,
     last_error: Option<String>,
+    theme: Theme,
+    theme_index: usize,
+    picker_index: usize,
+    picker_prev_index: Option<usize>,
 }
 
 fn do_app(
@@ -75,6 +82,16 @@ fn do_app(
     show_hidden: bool,
     scan_rx: Option<mpsc::Receiver<ScanUpdate>>
 ) -> Result<()> {
+    let theme_from_env = std::env::var("RDU_THEME").ok();
+    let theme_from_cfg = load_theme_preference();
+    let themes = registry();
+    let initial_theme = theme_from_env
+        .or(theme_from_cfg)
+        .as_deref()
+        .map(get_theme_by_name)
+        .unwrap_or_else(default_theme);
+    let initial_index = themes.iter().position(|t| t.name == initial_theme.name).unwrap_or(0);
+
     let mut state = if let Some(root_node) = root {
         AppState { 
             stack: vec![root_node], 
@@ -89,6 +106,10 @@ fn do_app(
             scan_progress: None,
             modal: Modal::None,
             last_error: None,
+            theme: initial_theme.clone(),
+            theme_index: initial_index,
+            picker_index: initial_index,
+            picker_prev_index: None,
         }
     } else {
         // Create minimal root node for loading state
@@ -113,6 +134,10 @@ fn do_app(
             scan_progress: None,
             modal: Modal::None,
             last_error: None,
+            theme: initial_theme.clone(),
+            theme_index: initial_index,
+            picker_index: initial_index,
+            picker_prev_index: None,
         }
     };
 
@@ -132,16 +157,19 @@ fn do_app(
                     ScanUpdate::Error(err) => {
                         eprintln!("Scan error: {}", err);
                     },
-                    _ => {} // Handle other update types as needed
+                    // No other variants
                 }
             }
         }
         
         term.draw(|f| {
             let size = f.size();
+            // Fill background according to theme
+            let bg = Block::default().style(Style::default().bg(state.theme.bg));
+            f.render_widget(bg, size);
             
             if state.show_help {
-                render_help(f, size);
+                render_help(f, size, &state);
                 return;
             }
             
@@ -171,8 +199,9 @@ fn do_app(
                 format!("rdu — j/k/↕ move | Enter/→ open | ←/Backspace up | s sort | f filter | t toggle files | x/Del delete | h help | q quit")
             };
             let list = List::new(items)
-                .block(Block::default().title(title).borders(Borders::ALL))
-                .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(Color::DarkGray));
+                .block(Block::default().title(title).borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+                .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
+                .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
             let mut list_state = ratatui::widgets::ListState::default();
             list_state.select(Some(state.selected.min(list_len(&state).saturating_sub(1))));
             f.render_stateful_widget(list, chunks[1], &mut list_state);
@@ -181,7 +210,7 @@ fn do_app(
             let foot = enhanced_footer(&state);
             f.render_widget(foot, chunks[2]);
 
-            // Modal overlay for delete confirmation
+            // Modal overlays
             if state.modal == Modal::ConfirmDelete {
                 let area = ratatui::layout::Rect { 
                     x: chunks[1].x + 4, 
@@ -192,6 +221,17 @@ fn do_app(
                 // Clear background so text doesn't mix with underlying list
                 f.render_widget(Clear, area);
                 render_confirm_delete(f, area, &state);
+            } else if state.modal == Modal::ThemePicker {
+                // Center the theme picker within the full frame
+                let desired_w: u16 = 50;
+                let desired_h: u16 = (registry().len() as u16 + 4).min(size.height.saturating_sub(4)).max(7);
+                let w = desired_w.min(size.width.saturating_sub(4));
+                let h = desired_h;
+                let x = size.x + (size.width.saturating_sub(w)) / 2;
+                let y = size.y + (size.height.saturating_sub(h)) / 2;
+                let area = ratatui::layout::Rect { x, y, width: w, height: h };
+                f.render_widget(Clear, area);
+                render_theme_picker(f, area, &state);
             }
         })?;
 
@@ -222,6 +262,35 @@ fn do_app(
                         KeyCode::Char('n') | KeyCode::Esc => { state.modal = Modal::None; },
                         _ => {}
                     }
+                } else if state.modal == Modal::ThemePicker {
+                    match code {
+                        KeyCode::Esc => {
+                            if let Some(prev) = state.picker_prev_index.take() {
+                                state.theme_index = prev;
+                                state.picker_index = prev;
+                                state.theme = registry()[state.theme_index].clone();
+                            }
+                            state.modal = Modal::None;
+                        }
+                        KeyCode::Enter => {
+                            state.picker_prev_index = None;
+                            state.theme_index = state.picker_index;
+                            // Persist selection
+                            let name = registry()[state.theme_index].name;
+                            save_theme_preference(name);
+                            state.modal = Modal::None;
+                        }
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            if state.picker_index > 0 { state.picker_index -= 1; }
+                            state.theme = registry()[state.picker_index].clone();
+                        }
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            let max = registry().len().saturating_sub(1);
+                            if state.picker_index < max { state.picker_index += 1; }
+                            state.theme = registry()[state.picker_index].clone();
+                        }
+                        _ => {}
+                    }
                 } else if state.show_help {
                     match code {
                         KeyCode::Char('q') | KeyCode::Esc | KeyCode::Char('h') => state.show_help = false,
@@ -240,6 +309,11 @@ fn do_app(
                         (KeyCode::Char('q'), _) => break,
                         (KeyCode::Esc, _) => { state.filter_text.clear(); state.selected = 0; },
                         (KeyCode::Char('h'), _) => state.show_help = true,
+                        (KeyCode::Char('T'), _) | (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
+                            state.modal = Modal::ThemePicker;
+                            state.picker_prev_index = Some(state.theme_index);
+                            state.picker_index = state.theme_index;
+                        },
                         (KeyCode::Char('j'), _) | (KeyCode::Down, _) => move_sel(&mut state, 1),
                         (KeyCode::Char('k'), _) | (KeyCode::Up, _) => move_sel(&mut state, -1),
                         (KeyCode::PageDown, _) => move_sel(&mut state, 10),
@@ -262,6 +336,7 @@ fn do_app(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn header_line(path: PathBuf, size: u64, files: u64) -> Paragraph<'static> {
     let title = format!("{}  |  total: {}  | files: {}",
         path.display(), ByteSize(size).to_string_as(true), files);
@@ -270,6 +345,7 @@ fn header_line(path: PathBuf, size: u64, files: u64) -> Paragraph<'static> {
 }
 
 fn current_dir(state: &AppState) -> &Node { state.stack.last().unwrap() }
+#[allow(dead_code)]
 fn current_path(state: &AppState) -> PathBuf { current_dir(state).path.clone() }
 fn current_selected(state: &AppState) -> Option<Node> {
     let kids = visible_nodes(state);
@@ -321,15 +397,15 @@ fn visible_children(state: &AppState) -> Vec<ListItem<'static>> {
             let size = ByteSize(n.size).to_string_as(true);
             let pct = (n.size as f64 * 100.0 / total as f64).round() as u64;
             let bar = bar_str(pct as u8, 20);
-            let name_color = if n.is_dir() { Color::Cyan } else { Color::White };
+            let name_color = if n.is_dir() { state.theme.dir_name } else { state.theme.file_name };
             
             ListItem::new(Line::from(vec![
                 Span::styled(format!("{} ", icon), Style::default()),
-                Span::styled(format!("{:>10}", size), Style::default().fg(Color::Yellow)),
+                Span::styled(format!("{:>10}", size), Style::default().fg(state.theme.size)),
                 Span::raw("  "),
                 Span::styled(format!("{:>3}%", pct.min(100)), Style::default().fg(Color::DarkGray)),
                 Span::raw("  "),
-                Span::styled(bar, Style::default().fg(if pct > 80 { Color::Red } else if pct > 50 { Color::Yellow } else { Color::Green })),
+                Span::styled(bar, Style::default().fg(if pct > 80 { state.theme.bar_hot } else if pct > 50 { state.theme.bar_warn } else { state.theme.bar_ok })),
                 Span::raw("  "),
                 Span::styled(n.name.clone(), Style::default().fg(name_color).add_modifier(if n.is_dir() { Modifier::BOLD } else { Modifier::empty() })),
             ]))
@@ -480,8 +556,8 @@ fn header_with_breadcrumbs(state: &AppState) -> Paragraph<'static> {
     );
     
     Paragraph::new(title)
-        .block(Block::default().borders(Borders::ALL).title("Directory Navigation"))
-        .style(Style::default().add_modifier(Modifier::BOLD))
+        .block(Block::default().borders(Borders::ALL).title("Directory Navigation").style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().add_modifier(Modifier::BOLD).fg(state.theme.fg).bg(state.theme.bg))
 }
 
 fn enhanced_footer(state: &AppState) -> Paragraph<'static> {
@@ -508,12 +584,13 @@ fn enhanced_footer(state: &AppState) -> Paragraph<'static> {
     let footer_text = format!("{} | Press 'h' for help", options.join(" | "));
     
     Paragraph::new(Line::from(vec![
-        Span::styled(footer_text, Style::default().fg(Color::DarkGray))
+        Span::styled(footer_text, Style::default().fg(state.theme.footer_fg))
     ]))
-    .block(Block::default().borders(Borders::ALL))
+    .block(Block::default().borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+    .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
 }
 
-fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
+fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
     let help_text = vec![
         "rdu - Rust Disk Usage Analyzer",
         "",
@@ -534,6 +611,7 @@ fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         "FILTERING & VIEW:",
         "  f             Enter filter mode (type to filter)",
         "  t             Toggle file display on/off",
+        "  T or Ctrl+T   Open theme picker",
         "  . or Shift+H  Toggle hidden files",
         "  ESC           Clear filter/cancel actions",
         "",
@@ -563,7 +641,8 @@ fn render_help(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         .collect();
     
     let help_list = List::new(help_items)
-        .block(Block::default().title("Help - rdu Disk Usage Analyzer").borders(Borders::ALL));
+        .block(Block::default().title("Help - rdu Disk Usage Analyzer").borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(help_list, area);
 }
@@ -596,8 +675,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
     ];
     
     let loading_widget = Paragraph::new(loading_text)
-        .block(Block::default().borders(Borders::ALL).title("rdu - Rust Disk Usage Analyzer"))
-        .style(Style::default());
+        .block(Block::default().borders(Borders::ALL).title("rdu - Rust Disk Usage Analyzer").style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(loading_widget, chunks[0]);
     
@@ -628,8 +707,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         ];
         
         let progress_widget = Paragraph::new(progress_lines)
-            .block(Block::default().borders(Borders::ALL).title("Scan Progress"))
-            .style(Style::default());
+            .block(Block::default().borders(Borders::ALL).title("Scan Progress").style(Style::default().bg(state.theme.bg)))
+            .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
         
         f.render_widget(progress_widget, chunks[1]);
     } else {
@@ -640,8 +719,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         ];
         
         let waiting_widget = Paragraph::new(waiting_text)
-            .block(Block::default().borders(Borders::ALL).title("Scan Progress"))
-            .style(Style::default());
+            .block(Block::default().borders(Borders::ALL).title("Scan Progress").style(Style::default().bg(state.theme.bg)))
+            .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
         
         f.render_widget(waiting_widget, chunks[1]);
     }
@@ -652,7 +731,8 @@ fn render_loading(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &A
         Span::styled("q", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
         Span::styled(" to quit | Scanning will continue in the background", Style::default().fg(Color::DarkGray))
     ]))
-    .block(Block::default().borders(Borders::ALL));
+    .block(Block::default().borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+    .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     
     f.render_widget(instructions, chunks[2]);
 }
@@ -663,22 +743,24 @@ fn render_confirm_delete(f: &mut ratatui::Frame, area: ratatui::layout::Rect, st
         .map(|n| (n.name, n.size))
         .unwrap_or_else(|| ("<none>".into(), 0));
     let lines = vec![
-        Line::from(Span::styled("Confirm delete", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled("Confirm delete", Style::default().fg(state.theme.bar_hot).add_modifier(Modifier::BOLD))),
         Line::from(""),
         Line::from(vec![
             Span::raw("Move to Trash: "),
-            Span::styled(name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(name, Style::default().fg(state.theme.file_name).add_modifier(Modifier::BOLD)),
             Span::raw("  ("),
-            Span::styled(ByteSize(size).to_string_as(true), Style::default().fg(Color::Yellow)),
+            Span::styled(ByteSize(size).to_string_as(true), Style::default().fg(state.theme.size)),
             Span::raw(")"),
         ]),
         Line::from("Press y to confirm, n or ESC to cancel"),
     ];
     let widget = Paragraph::new(lines)
-        .block(Block::default().title("Confirm Delete").borders(Borders::ALL))
-        .style(Style::default());
+        .block(Block::default().title("Confirm Delete").borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg));
     f.render_widget(widget, area);
 }
+
+// cycle_theme: replaced by Theme Picker; intentionally removed.
 
 fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, files: u64) {
     if let Some(parent) = state.stack.last_mut() {
@@ -690,4 +772,22 @@ fn apply_local_delete(state: &mut AppState, path: &std::path::Path, size: u64, f
             if state.selected >= parent.children.len() { state.selected = parent.children.len().saturating_sub(1); }
         }
     }
+}
+
+fn render_theme_picker(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &AppState) {
+    let themes = registry();
+    let items: Vec<ListItem> = themes.iter().enumerate().map(|(i,t)| {
+        let mut style = Style::default().fg(if i == state.picker_index { state.theme.dir_name } else { state.theme.file_name });
+        if i == state.picker_index { style = style.add_modifier(Modifier::BOLD) }
+        ListItem::new(Line::from(Span::styled(t.name, style)))
+    }).collect();
+
+    let mut list_state = ratatui::widgets::ListState::default();
+    list_state.select(Some(state.picker_index));
+    let title = format!("Select Theme — {} (Enter to apply, Esc to cancel)", themes[state.picker_index].name);
+    let list = List::new(items)
+        .block(Block::default().title(title).borders(Borders::ALL).style(Style::default().bg(state.theme.bg)))
+        .style(Style::default().fg(state.theme.fg).bg(state.theme.bg))
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED).bg(state.theme.select_bg));
+    f.render_stateful_widget(list, area, &mut list_state);
 }

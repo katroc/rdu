@@ -1,9 +1,10 @@
-mod scan;
 mod async_scan;
 mod model;
 mod tui;
 mod fsutil;
 mod delete;
+mod theme;
+mod config;
 
 use anyhow::Result;
 use clap::Parser;

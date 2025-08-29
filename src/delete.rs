@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Deletion mode
@@ -81,4 +81,3 @@ pub fn log_action(path: &Path, mode: DeleteMode, bytes: u64, ok: bool, msg: &str
         }
     }
 }
-

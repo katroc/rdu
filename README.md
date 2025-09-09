@@ -9,7 +9,7 @@ rdu is a fast, terminal UI disk usage analyzer written in Rust. It scans a direc
 - Theming: “System” theme plus 15 curated themes; live theme picker with preview; persisted preference
 - Hidden and filters: toggle hidden entries, filter by text; multiple sorts (size, name, type)
 - Async scanning: responsive UI with progress while scanning large trees
-
+####
 ## Install & Run
 Preferred (system‑wide):
 ```bash
